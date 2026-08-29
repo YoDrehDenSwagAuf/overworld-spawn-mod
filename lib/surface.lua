@@ -35,10 +35,51 @@ local function indoorConfig(game)
   return field and field.indoorEncounters or nil
 end
 
--- Same indoor rule Gen1Recomp uses for cave/tower/mansion wild rolls:
--- map index >= firstIndoorMap and tileset ~= FOREST.
+-- Gen 2 map records carry the answer outright.
+--
+-- The rule below this is Gen 1's: `data.field.indoorEncounters` plus a map
+-- index, with a tileset/id list as the headless fallback.  Neither half can
+-- work on Gold or Crystal.  `field` has no Gen 2 home at all -- the engine's
+-- own schema says so and says why ("the overworld grab bag; Gold's
+-- equivalents live in gen2Maps and the VM's own tables",
+-- src/mods/Schemas.lua) -- so `indoorConfig` is always nil there and the
+-- fallback list always decides.  That list is Gen 1 ids and Gen 1 tileset
+-- names, and it matches almost nothing in Johto: VICTORY_ROAD's tileset is
+-- TILESET_CAVE, which is not `== "CAVERN"`, and its id contains none of
+-- CAVE / MT_ / DIGLETT / POWER_PLANT / POKEMON_TOWER / MANSION.  MOUNT_MOON
+-- misses for one character -- the pattern is `MT_`.
+--
+-- The cost is not a wrong surface, it is no spawns at all.  A cave has an
+-- encounter table and zero grass cells, so Surface.resolve's first branch
+-- cannot take it, this one is the only branch that can, and falling past
+-- both lands on `supported = false, "encounter table present but no
+-- grass/cave/water tiles"`.  On Crystal that is 37 of the 91 maps that have
+-- a grass table: all of Ice Path, Whirl Islands, Mount Mortar, Rock Tunnel,
+-- Slowpoke Well, Tin Tower 2F-9F, Sprout Tower, Burned Tower, Ilex Forest,
+-- Tohjo Falls, Mount Moon and Victory Road.
+--
+-- So: ask the map. Gen 2 records ship `environment` (CAVE / DUNGEON / ROUTE
+-- / TOWN / GATE / INDOOR), which is the engine's own classification and
+-- needs no id list to maintain.  Checked BEFORE the Gen 1 rule and only ever
+-- additive -- Gen 1 defs carry no `environment`, so they fall straight
+-- through and their behaviour is unchanged, and a Gen 2 map this does not
+-- recognise still gets the old answer rather than a worse one.
+local GEN2_INDOOR_ENVIRONMENTS = {
+  CAVE = true,
+  -- Gold files the towers and the Ruins' inner chamber as DUNGEON rather
+  -- than CAVE.  They roll wild encounters off walkable floor exactly the way
+  -- a cave does, so the distinction is a label, not a different surface.
+  DUNGEON = true,
+}
+
 function Surface.isIndoorEncounterMap(game, map)
   if not map or not map.def then return false end
+  local environment = map.def.environment
+  if environment ~= nil then
+    if GEN2_INDOOR_ENVIRONMENTS[tostring(environment):upper()] then
+      return true
+    end
+  end
   local indoor = indoorConfig(game)
   if not indoor then
     -- Fallback when field data is absent (headless fixtures): tileset / id.
